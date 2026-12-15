@@ -331,6 +331,16 @@ p {
   min-height: 56px;
 }
 
+@media (max-width: 380px) {
+  .btn--lg {
+    padding: var(--sp-3) var(--sp-5);
+    font-size: var(--fs-sm);
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
 /* --- Cards --- */
 .card {
   background: var(--color-surface);

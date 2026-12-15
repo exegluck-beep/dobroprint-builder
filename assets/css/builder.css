@@ -75,6 +75,7 @@
 /* Action buttons row */
 .builder-actions-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-2);
 }
 
@@ -1081,7 +1082,19 @@
   }
 
   .price-badge {
-    flex: 1;
+    flex: 1 1 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .builder-actions-row {
+    width: 100%;
+  }
+
+  .builder-actions-row .toolbar-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 8px 12px;
   }
 
   .modal--wide {
