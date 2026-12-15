@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#F0EDE5">
+  <link rel="icon" type="image/svg+xml" href="assets/img/logo.svg">
 
   <title>Конструктор Gang Sheet — DTF-печать онлайн | ДоброПринт</title>
   <meta name="description" content="Онлайн-конструктор DTF gang sheet: загрузите PNG, задайте размеры, получите авторасчёт цены. Автоматическая компоновка принтов на лист.">
@@ -75,7 +76,7 @@
 
   <!-- Styles -->
   <link rel="stylesheet" href="assets/css/style.css?v=20261215c">
-      <link rel="stylesheet" href="assets/css/builder.css?v=20261215c">
+      <link rel="stylesheet" href="assets/css/builder.css?v=20261215d">
   
   <!-- Yandex.Metrika -->
   
@@ -204,7 +205,7 @@
               <li>Задайте количество копий</li>
               <li>Система автоматически скомпонует лист. Принт можно перетащить мышью или задать X и Y вручную</li>
               <li>Нажмите «Экспорт», чтобы скачать готовый лист в PNG (300 DPI)</li>
-              <li>Нажмите «Оформить» и заполните контакты</li>
+              <li>Нажмите «Оформить» и заполните контакты. В демо-режиме заказ сохранится в файл JSON</li>
             </ol>
             <div class="sidebar-tip__keys">
               <span><kbd>Scroll</kbd> масштаб</span>
@@ -294,9 +295,9 @@
       <div class="order-price-big" id="orderPriceBig">
         <div class="order-price-big__label">Сумма к оплате</div>
         <div class="order-price-big__value" id="orderPriceValue">0 ₽</div>
-        <div class="order-price-big__hint">Введите эту сумму на странице оплаты</div>
+        <div class="order-price-big__hint">Демо-режим: заказ сохранится в файл JSON, оплата не проводится</div>
       </div>
-      <button type="submit" class="btn btn--cta btn--lg order-grid__btn">Оплата</button>
+      <button type="submit" class="btn btn--cta btn--lg order-grid__btn">Сохранить заказ</button>
       <div id="orderStatus" style="margin-top: var(--sp-2); font-size: var(--fs-sm); text-align: center;"></div>
       <a href="https://max.ru/u/f9LHodD0cOIYtyx8qoGh8wYaCK2kmbsrzrrkFT6er9BcXUea1Boz7Opsl4g" target="_blank" rel="noopener" class="order-ask-btn">
         <img src="assets/img/icons/max-messenger-color-icon.png" alt="Max" width="22" height="22">
@@ -384,6 +385,6 @@
   <script src="assets/vendor/gsap.min.js"></script>
   <script src="assets/vendor/ScrollTrigger.min.js"></script>
     <script src="assets/js/app.js?v=1775647417"></script>
-      <script src="assets/js/builder.js?v=20261215b"></script>
+      <script src="assets/js/builder.js?v=20261215d"></script>
   </body>
 </html>

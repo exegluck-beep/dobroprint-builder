@@ -24,6 +24,9 @@
   var MAX_SHEET_H_CM = 200;
   var MAX_QTY = 999;
   var MAX_UNDO = 50;
+  // Ограничения canvas для телефонов (iOS Safari не даёт canvas больше ~16,7 МП)
+  var MAX_PREVIEW_PIXELS = 8000000;
+  var MAX_EXPORT_PIXELS = 12000000;
 
   // ── Утилиты ──
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
@@ -578,8 +581,15 @@
     lastPlaced = placed;
     lastTotalH = totalH;
 
-    var cW = Math.round(SHEET_W * PX_PER_CM);
-    var cH = Math.max(1, Math.round(totalH * PX_PER_CM));
+    // На телефонах уменьшаем разрешение превью, чтобы не упереться в лимит canvas
+    var pScale = PX_PER_CM;
+    var previewPixels = (SHEET_W * PX_PER_CM) * (totalH * PX_PER_CM);
+    if (previewPixels > MAX_PREVIEW_PIXELS) {
+      pScale = Math.sqrt(MAX_PREVIEW_PIXELS / (SHEET_W * totalH));
+    }
+
+    var cW = Math.round(SHEET_W * pScale);
+    var cH = Math.max(1, Math.round(totalH * pScale));
 
     canvas.width = cW;
     canvas.height = cH;
@@ -592,35 +602,35 @@
     ctx.lineWidth = 0.5;
     for (var x = 0; x <= SHEET_W; x++) {
       ctx.beginPath();
-      ctx.moveTo(x * PX_PER_CM, 0);
-      ctx.lineTo(x * PX_PER_CM, cH);
+      ctx.moveTo(x * pScale, 0);
+      ctx.lineTo(x * pScale, cH);
       ctx.stroke();
     }
     for (var y = 0; y <= totalH; y++) {
       ctx.beginPath();
-      ctx.moveTo(0, y * PX_PER_CM);
-      ctx.lineTo(cW, y * PX_PER_CM);
+      ctx.moveTo(0, y * pScale);
+      ctx.lineTo(cW, y * pScale);
       ctx.stroke();
     }
 
     placed.forEach(function (item) {
-      drawItem(ctx, item, PX_PER_CM, { checker: true, checkerSize: 6, border: true, borderWidth: 1 });
+      drawItem(ctx, item, pScale, { checker: true, checkerSize: 6, border: true, borderWidth: 1 });
     });
 
     // Линейки в сантиметрах
     var fontFamily = getComputedStyle(document.body).getPropertyValue('--font-heading').trim() || 'sans-serif';
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.font = Math.max(10, PX_PER_CM * 0.3) + 'px ' + fontFamily;
+    ctx.font = Math.max(10, pScale * 0.3) + 'px ' + fontFamily;
     ctx.textBaseline = 'top';
     for (var rx = 0; rx <= SHEET_W; rx++) {
-      var px = rx * PX_PER_CM;
+      var px = rx * pScale;
       var tickH = (rx % 5 === 0) ? 10 : 5;
       ctx.fillRect(px, 0, 1, tickH);
       ctx.fillText(rx + ' см', px + 2, 2);
     }
     ctx.textBaseline = 'middle';
     for (var ry = 0; ry <= totalH; ry++) {
-      var py = ry * PX_PER_CM;
+      var py = ry * pScale;
       var tickW = (ry % 5 === 0) ? 10 : 5;
       ctx.fillRect(0, py, tickW, 1);
       ctx.save();
@@ -837,6 +847,120 @@
   });
 
   // ── Экспорт листа в PNG (300 DPI, прозрачный фон) ──
+  var crcTable = null;
+  function crc32(u8) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (var n = 0; n < 256; n++) {
+        var c = n;
+        for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[n] = c >>> 0;
+      }
+    }
+    var crc = 0xFFFFFFFF;
+    for (var i = 0; i < u8.length; i++) crc = crcTable[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // ZIP без сжатия: нужен, чтобы отдать несколько PNG одним файлом
+  function makeZip(files) {
+    var chunks = [];
+    var central = [];
+    var offset = 0;
+    files.forEach(function (f) {
+      var nameBytes = new TextEncoder().encode(f.name);
+      var data = f.data;
+      var crc = crc32(data);
+      var local = new Uint8Array(30 + nameBytes.length);
+      var dv = new DataView(local.buffer);
+      dv.setUint32(0, 0x04034b50, true);
+      dv.setUint16(4, 20, true);
+      dv.setUint16(6, 0, true);
+      dv.setUint16(8, 0, true);
+      dv.setUint16(10, 0, true);
+      dv.setUint16(12, 0, true);
+      dv.setUint32(14, crc, true);
+      dv.setUint32(18, data.length, true);
+      dv.setUint32(22, data.length, true);
+      dv.setUint16(26, nameBytes.length, true);
+      dv.setUint16(28, 0, true);
+      local.set(nameBytes, 30);
+      chunks.push(local, data);
+      central.push({ nameBytes: nameBytes, crc: crc, size: data.length, offset: offset });
+      offset += local.length + data.length;
+    });
+    var cdParts = [];
+    var cdSize = 0;
+    central.forEach(function (c) {
+      var cd = new Uint8Array(46 + c.nameBytes.length);
+      var dv = new DataView(cd.buffer);
+      dv.setUint32(0, 0x02014b50, true);
+      dv.setUint16(4, 20, true);
+      dv.setUint16(6, 20, true);
+      dv.setUint16(8, 0, true);
+      dv.setUint16(10, 0, true);
+      dv.setUint16(12, 0, true);
+      dv.setUint16(14, 0, true);
+      dv.setUint32(16, c.crc, true);
+      dv.setUint32(20, c.size, true);
+      dv.setUint32(24, c.size, true);
+      dv.setUint16(28, c.nameBytes.length, true);
+      dv.setUint16(30, 0, true);
+      dv.setUint16(32, 0, true);
+      dv.setUint16(34, 0, true);
+      dv.setUint16(36, 0, true);
+      dv.setUint32(38, 0, true);
+      dv.setUint32(42, c.offset, true);
+      cd.set(c.nameBytes, 46);
+      cdParts.push(cd);
+      cdSize += cd.length;
+    });
+    var eocd = new Uint8Array(22);
+    var ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, central.length, true);
+    ev.setUint16(10, central.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+    return new Blob(chunks.concat(cdParts, [eocd]), { type: 'application/zip' });
+  }
+
+  function triggerDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+  }
+
+  function renderExportSlice(placed, printW, y0, sliceH) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var pCanvas = document.createElement('canvas');
+        pCanvas.width = printW;
+        pCanvas.height = sliceH;
+        var g = pCanvas.getContext('2d');
+        g.imageSmoothingEnabled = true;
+        g.imageSmoothingQuality = 'high';
+        g.translate(0, -y0);
+        // Фон прозрачный: печатаем только сами принты
+        placed.forEach(function (item) {
+          drawItem(g, item, PX_PER_CM_PRINT, { checker: false, border: false });
+        });
+        pCanvas.toBlob(function (blob) {
+          if (!blob) reject(new Error('браузер не смог создать PNG'));
+          else resolve(blob);
+        }, 'image/png');
+      } catch (err) {
+        reject(err);
+      }
+    });
+  }
+
   function exportSheet() {
     if (exporting || items.length === 0) return;
 
@@ -849,6 +973,7 @@
 
     var printW = Math.round(SHEET_W * PX_PER_CM_PRINT);
     var printH = Math.max(1, Math.round(totalH * PX_PER_CM_PRINT));
+    var baseName = 'gangsheet_' + SHEET_W + 'x' + totalH.toFixed(1) + 'cm_' + EXPORT_DPI + 'dpi';
 
     exporting = true;
     exportBtn.disabled = true;
@@ -864,40 +989,44 @@
       syncControls();
     }
 
-    try {
-      var pCanvas = document.createElement('canvas');
-      pCanvas.width = printW;
-      pCanvas.height = printH;
-      var g = pCanvas.getContext('2d');
-      g.imageSmoothingEnabled = true;
-      g.imageSmoothingQuality = 'high';
-      // Фон прозрачный: печатаем только сами принты
-      placed.forEach(function (item) {
-        drawItem(g, item, PX_PER_CM_PRINT, { checker: false, border: false });
-      });
-
-      pCanvas.toBlob(function (blob) {
-        try {
-          if (!blob) throw new Error('браузер не смог создать PNG');
-          var url = URL.createObjectURL(blob);
-          var a = document.createElement('a');
-          a.href = url;
-          a.download = 'gangsheet_' + SHEET_W + 'x' + totalH.toFixed(1) + 'cm_' + EXPORT_DPI + 'dpi.png';
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
-          if (typeof ymGoal === 'function') ymGoal('builder_export');
-        } catch (err) {
-          showError('Не удалось экспортировать лист: ' + (err && err.message ? err.message : 'ошибка'));
-        } finally {
-          finish();
-        }
-      }, 'image/png');
-    } catch (err) {
+    function fail(err) {
       showError('Не удалось экспортировать лист: ' + (err && err.message ? err.message : 'ошибка'));
       finish();
     }
+
+    // Большой лист не влезает в canvas на телефонах: режем на части и пакуем в ZIP
+    if (printW * printH > MAX_EXPORT_PIXELS) {
+      var rowsPerPart = Math.max(1, Math.floor(MAX_EXPORT_PIXELS / printW));
+      var partsCount = Math.ceil(printH / rowsPerPart);
+      var files = [];
+      var chain = Promise.resolve();
+      for (var i = 0; i < partsCount; i++) {
+        (function (index) {
+          var y0 = index * rowsPerPart;
+          var sliceH = Math.min(rowsPerPart, printH - y0);
+          chain = chain.then(function () {
+            if (labelNode) labelNode.textContent = ' Часть ' + (index + 1) + '/' + partsCount + '…';
+            return renderExportSlice(placed, printW, y0, sliceH).then(function (blob) {
+              return blob.arrayBuffer().then(function (buf) {
+                files.push({ name: baseName + '_part' + (index + 1) + '.png', data: new Uint8Array(buf) });
+              });
+            });
+          });
+        })(i);
+      }
+      chain.then(function () {
+        triggerDownload(makeZip(files), baseName + '_parts.zip');
+        if (typeof ymGoal === 'function') ymGoal('builder_export');
+        finish();
+      }).catch(fail);
+      return;
+    }
+
+    renderExportSlice(placed, printW, 0, printH).then(function (blob) {
+      triggerDownload(blob, baseName + '.png');
+      if (typeof ymGoal === 'function') ymGoal('builder_export');
+      finish();
+    }).catch(fail);
   }
 
   exportBtn.addEventListener('click', exportSheet);
@@ -1033,7 +1162,7 @@
       orderStatus.textContent = 'Не удалось сохранить заказ: ' + (err && err.message ? err.message : 'ошибка');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Оплата';
+      btn.textContent = 'Сохранить заказ';
     }
   });
 
