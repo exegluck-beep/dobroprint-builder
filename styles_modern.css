@@ -1,0 +1,21 @@
+/* Modern Stylesheet */
+
+/* Reset */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+
+body { font-family: system-ui, sans-serif; line-height: 1.6; }
+
+/* Layout */
+.container { max-width: 1200px; margin: 0 auto; padding: 0 1rem; }
+
+/* Utilities */
+.btn { padding: 0.75rem 1.5rem; border-radius: 0.5rem; font-weight: 500; cursor: pointer; transition: opacity 0.2s; }
+.btn-primary { background: #2563EB; color: white; border: none; }
+.btn-primary:hover { opacity: 0.9; }
+
+/* Helper */
+.visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0, 0, 0, 0) !important; border: 0 !important; }
+
+@media (max-width: 640px) { .container { padding: 0 0.5rem; } }
