@@ -161,8 +161,10 @@
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   max-height: calc(100vh - var(--builder-header-h));
+  scrollbar-width: thin;
 }
 
 /* Drop zone */
@@ -234,9 +236,10 @@
 
 /* Image list */
 .image-list {
-  flex: 1;
+  flex: 0 0 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 4px 8px 12px;
 }
 
@@ -278,20 +281,38 @@
 /* Image item */
 .image-item {
   display: grid;
-  grid-template-columns: 36px 1fr auto auto auto;
+  grid-template-columns: 36px minmax(0, 1fr) 22px;
+  grid-template-areas:
+    "thumb info remove"
+    "controls controls controls";
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  column-gap: 8px;
+  row-gap: 8px;
+  padding: 8px;
   border-radius: var(--radius-sm);
   transition: background-color 120ms ease;
-  margin-bottom: 2px;
+  margin-bottom: 4px;
+  border: 1px solid transparent;
 }
 
 .image-item:hover {
   background: var(--color-bg);
+  border-color: var(--color-border);
+}
+
+.image-item__controls {
+  grid-area: controls;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
 }
 
 .image-item__thumb {
+  grid-area: thumb;
   width: 36px;
   height: 36px;
   border-radius: 4px;
@@ -308,7 +329,7 @@
   object-fit: contain;
 }
 
-.image-item__info { min-width: 0; }
+.image-item__info { grid-area: info; min-width: 0; }
 
 .image-item__name {
   font-size: 11px;
@@ -331,13 +352,14 @@
 .image-item__size {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .image-item__size input {
-  width: 38px;
-  padding: 4px 2px;
+  width: 46px;
+  padding: 4px 4px;  -moz-appearance: textfield;
   border: 1px solid var(--color-border);
   border-radius: 4px;
   text-align: center;
@@ -366,13 +388,23 @@
 .image-item__pos {
   display: flex;
   align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.image-item__pos label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--color-text-sec);
+  white-space: nowrap;
 }
 
 .image-item__pos input {
-  width: 38px;
-  padding: 4px 2px;
+  width: 44px;
+  padding: 4px 4px;  -moz-appearance: textfield;
   border: 1px solid var(--color-border);
   border-radius: 4px;
   text-align: center;
@@ -403,6 +435,7 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
+  margin-left: auto;
 }
 
 .image-item__qty button {
@@ -457,6 +490,7 @@
 
 /* Remove */
 .image-item__remove {
+  grid-area: remove;
   width: 22px;
   height: 22px;
   border-radius: 4px;
@@ -466,10 +500,11 @@
   color: var(--color-text-sec);
   flex-shrink: 0;
   transition: color, background-color, opacity 120ms ease;
-  opacity: 0;
+  opacity: 0.5;
 }
 
-.image-item:hover .image-item__remove { opacity: 1; }
+.image-item:hover .image-item__remove,
+.image-item__remove:focus-visible { opacity: 1; }
 
 .image-item__remove:hover {
   color: var(--color-error);
@@ -1012,6 +1047,15 @@
   color: var(--color-cta);
   font-weight: var(--fw-medium);
   flex-shrink: 0;
+}
+
+/* Hide number spinners for all item inputs so values are always visible */
+.image-item__size input::-webkit-inner-spin-button,
+.image-item__size input::-webkit-outer-spin-button,
+.image-item__pos input::-webkit-inner-spin-button,
+.image-item__pos input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 /* ── Responsive ── */

@@ -391,23 +391,25 @@
           '</button>' +
         '</div>' +
       '</div>' +
-      '<div class="image-item__size">' +
-        '<input type="number" step="0.5" value="' + fmt(item.wCm) + '" min="1" max="' + SHEET_W + '" data-id="' + item.id + '" data-field="w" aria-label="Ширина, см">' +
-        '<span>&times;</span>' +
-        '<input type="number" step="0.5" value="' + fmt(item.hCm) + '" min="1" max="' + MAX_SHEET_H_CM + '" data-id="' + item.id + '" data-field="h" aria-label="Высота, см">' +
+      '<button type="button" class="image-item__remove" data-id="' + item.id + '" data-action="remove" aria-label="Удалить" title="Удалить">' +
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+      '</button>' +
+      '<div class="image-item__controls">' +
+        '<div class="image-item__size">' +
+          '<input type="number" step="0.5" value="' + fmt(item.wCm) + '" min="1" max="' + SHEET_W + '" data-id="' + item.id + '" data-field="w" aria-label="Ширина, см" title="Ширина, см">' +
+          '<span>&times;</span>' +
+          '<input type="number" step="0.5" value="' + fmt(item.hCm) + '" min="1" max="' + MAX_SHEET_H_CM + '" data-id="' + item.id + '" data-field="h" aria-label="Высота, см" title="Высота, см">' +
+        '</div>' +
         '<div class="image-item__pos">' +
           '<label>X: <input type="number" step="0.5" value="' + (manualX ? fmt(item.xPos) : '') + '" placeholder="авто" min="0" max="' + SHEET_W + '" data-id="' + item.id + '" data-field="x" aria-label="X, см"></label>' +
           '<label>Y: <input type="number" step="0.5" value="' + (manualY ? fmt(item.yPos) : '') + '" placeholder="авто" min="0" max="' + MAX_SHEET_H_CM + '" data-id="' + item.id + '" data-field="y" aria-label="Y, см"></label>' +
         '</div>' +
-      '</div>' +
-      '<div class="image-item__qty">' +
-        '<button type="button" data-id="' + item.id + '" data-action="dec" aria-label="Уменьшить количество">&minus;</button>' +
-        '<input type="number" class="image-item__qty-input" step="1" value="' + item.qty + '" min="1" max="' + MAX_QTY + '" data-id="' + item.id + '" data-field="qty" aria-label="Количество">' +
-        '<button type="button" data-id="' + item.id + '" data-action="inc" aria-label="Увеличить количество">+</button>' +
-      '</div>' +
-      '<button type="button" class="image-item__remove" data-id="' + item.id + '" data-action="remove" aria-label="Удалить" title="Удалить">' +
-        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
-      '</button>';
+        '<div class="image-item__qty">' +
+          '<button type="button" data-id="' + item.id + '" data-action="dec" aria-label="Уменьшить количество">&minus;</button>' +
+          '<input type="number" class="image-item__qty-input" step="1" value="' + item.qty + '" min="1" max="' + MAX_QTY + '" data-id="' + item.id + '" data-field="qty" aria-label="Количество">' +
+          '<button type="button" data-id="' + item.id + '" data-action="inc" aria-label="Увеличить количество">+</button>' +
+        '</div>' +
+      '</div>';
     return el;
   }
 
