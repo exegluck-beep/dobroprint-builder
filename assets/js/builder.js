@@ -1,443 +1,583 @@
 /**
- * DoorPrint — Gang Sheet Builder
- * Chunked upload: files upload one-by-one immediately, order sends only metadata
+ * ДоброПринт — Конструктор Gang Sheet
+ * Полностью клиентский конструктор: загрузка PNG, размеры, компоновка листа,
+ * расчёт цены, экспорт листа в PNG (300 DPI), отмена/повтор, заказ (демо-режим).
  */
 
 (function () {
   'use strict';
 
-  const CFG = window.PRINT_CONFIG;
-  const SHEET_W = CFG.sheetWidthCm;
-  const PX_PER_CM = 96 / 2.54;
-  const PX_PER_CM_PRINT = 300 / 2.54;
-  const GAP_CM = 0.3;
+  var CFG = Object.assign({
+    sheetWidthCm: 57,
+    pricePerMeter: 750,
+    minOrderCm: 50,
+    minOrderPrice: 750,
+    maxFileSize: 52428800,
+    preferredDpi: 300
+  }, window.PRINT_CONFIG || {});
 
-  // UI error display
-  const uploadErrorsEl = document.getElementById('uploadErrors');
+  var SHEET_W = CFG.sheetWidthCm;
+  var PX_PER_CM = 96 / 2.54;
+  var EXPORT_DPI = CFG.preferredDpi || 300;
+  var PX_PER_CM_PRINT = EXPORT_DPI / 2.54;
+  var GAP_CM = 0.3;
+  var MAX_SHEET_H_CM = 200;
+  var MAX_QTY = 999;
+  var MAX_UNDO = 50;
+
+  // ── Утилиты ──
+  function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+  function fmt(v) { return String(round1(v)); }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (ch) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
+    });
+  }
+  function isEditable(el) {
+    if (!el) return false;
+    var tag = el.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || el.isContentEditable;
+  }
+
+  // ── Ошибки ──
+  var uploadErrorsEl = document.getElementById('uploadErrors');
   function showError(msg) {
-    if (uploadErrorsEl) {
-      uploadErrorsEl.innerHTML = `<div class="upload-error">${msg}</div>`;
-      uploadErrorsEl.classList.add('upload-errors--visible');
-      uploadErrorsEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+    if (!uploadErrorsEl) return;
+    var div = document.createElement('div');
+    div.className = 'upload-error';
+    div.textContent = msg;
+    uploadErrorsEl.appendChild(div);
+    uploadErrorsEl.classList.add('upload-errors--visible');
   }
   function clearErrors() {
-    if (uploadErrorsEl) {
-      uploadErrorsEl.innerHTML = '';
-      uploadErrorsEl.classList.remove('upload-errors--visible');
-    }
+    if (!uploadErrorsEl) return;
+    uploadErrorsEl.innerHTML = '';
+    uploadErrorsEl.classList.remove('upload-errors--visible');
   }
 
-  // State
-  let images = [];
-  let nextId = 0;
-  let zoom = 1;
-  let panX = 0, panY = 0;
-  let isPanning = false;
-  let panStart = { x: 0, y: 0 };
+  // ── DOM ──
+  var dropZone      = document.getElementById('dropZone');
+  var fileInput     = document.getElementById('fileInput');
+  var imageList     = document.getElementById('imageList');
+  var emptyEl       = imageList.querySelector('.image-list__empty');
+  var canvas        = document.getElementById('sheetCanvas');
+  var ctx           = canvas.getContext('2d');
+  var canvasEmpty   = document.getElementById('canvasEmpty');
+  var canvasArea    = document.getElementById('canvasArea');
+  var artboard      = document.getElementById('artboard');
+  var artboardLabel = document.getElementById('artboardLabel');
+  var totalPriceEl  = document.getElementById('totalPrice');
+  var sheetMetaEl   = document.getElementById('sheetMeta');
+  var layerCount    = document.getElementById('layerCount');
+  var clearAllBtn   = document.getElementById('clearAll');
+  var orderBtn      = document.getElementById('orderBtn');
+  var orderOverlay  = document.getElementById('orderOverlay');
+  var orderModal    = document.getElementById('orderModal');
+  var modalClose    = document.getElementById('modalClose');
+  var orderForm     = document.getElementById('orderForm');
+  var orderSummary  = document.getElementById('orderSummary');
+  var orderStatus   = document.getElementById('orderStatus');
+  var zoomInBtn     = document.getElementById('zoomIn');
+  var zoomOutBtn    = document.getElementById('zoomOut');
+  var zoomLevelEl   = document.getElementById('zoomLevel');
+  var zoomFitBtn    = document.getElementById('zoomFit');
+  var zoomRealBtn   = document.getElementById('zoomReal');
+  var undoBtn       = document.getElementById('undoBtn');
+  var redoBtn       = document.getElementById('redoBtn');
+  var exportBtn     = document.getElementById('exportBtn');
 
-  // DOM
-  const dropZone     = document.getElementById('dropZone');
-  const fileInput     = document.getElementById('fileInput');
-  const imageList     = document.getElementById('imageList');
-  const canvas        = document.getElementById('sheetCanvas');
-  const ctx           = canvas.getContext('2d');
-  const canvasEmpty   = document.getElementById('canvasEmpty');
-  const canvasArea    = document.getElementById('canvasArea');
-  const artboard      = document.getElementById('artboard');
-  const artboardLabel = document.getElementById('artboardLabel');
-  const totalPriceEl  = document.getElementById('totalPrice');
-  const sheetMetaEl   = document.getElementById('sheetMeta');
-  const layerCount    = document.getElementById('layerCount');
-  const clearAllBtn   = document.getElementById('clearAll');
-  const orderBtn      = document.getElementById('orderBtn');
-  const orderOverlay  = document.getElementById('orderOverlay');
-  const orderModal    = document.getElementById('orderModal');
-  const modalClose    = document.getElementById('modalClose');
-  const orderForm     = document.getElementById('orderForm');
-  const orderSummary  = document.getElementById('orderSummary');
-  const orderStatus   = document.getElementById('orderStatus');
-  const zoomInBtn     = document.getElementById('zoomIn');
-  const zoomOutBtn    = document.getElementById('zoomOut');
-  const zoomLevelEl   = document.getElementById('zoomLevel');
-  const zoomFitBtn    = document.getElementById('zoomFit');
-  const zoomRealBtn   = document.getElementById('zoomReal');
-  const undoBtn       = document.getElementById('undoBtn');
-  const redoBtn       = document.getElementById('redoBtn');
-  const exportBtn     = document.getElementById('exportBtn');
+  // ── Состояние ──
+  // items — только сериализуемые данные. Картинки и файлы лежат в assets по id.
+  var items = [];
+  var assets = new Map(); // id -> { img, src, file }
+  var nextId = 0;
 
-  // ── Undo / Redo ──
-  let undoStack = [];
-  let redoStack = [];
-  const MAX_UNDO = 50;
-  let savingState = false;
+  var zoom = 1;
+  var panX = 0, panY = 0;
+  var lastPlaced = [];
+  var lastTotalH = 0;
+  var exporting = false;
+  var spaceDown = false;
+  var drag = null;
 
-  function saveState() {
-    if (savingState) return;
-    savingState = true;
-    undoStack.push(JSON.stringify(images.map(i => ({ ...i }))));
-    if (undoStack.length > MAX_UNDO) undoStack.shift();
-    redoStack = [];
-    savingState = false;
+  // ── История (отмена / повтор) ──
+  var history = [];
+  var historyIndex = -1;
+
+  function snapshot() { return JSON.stringify(items); }
+
+  function resetHistory() {
+    history = [snapshot()];
+    historyIndex = 0;
+    updateHistoryButtons();
+  }
+
+  function commit() {
+    var snap = snapshot();
+    if (history[historyIndex] === snap) return;
+    history = history.slice(0, historyIndex + 1);
+    history.push(snap);
+    if (history.length > MAX_UNDO + 1) history.shift();
+    historyIndex = history.length - 1;
+    updateHistoryButtons();
+  }
+
+  function restore(snap) {
+    var data;
+    try { data = JSON.parse(snap); } catch (err) { data = []; }
+    items = (Array.isArray(data) ? data : []).filter(function (it) { return assets.has(it.id); });
+    items.forEach(function (it) { nextId = Math.max(nextId, it.id + 1); });
+  }
+
+  function updateHistoryButtons() {
+    undoBtn.disabled = historyIndex <= 0;
+    redoBtn.disabled = historyIndex >= history.length - 1;
   }
 
   function undo() {
-    if (undoStack.length > 1) {
-      redoStack.push(undoStack.pop());
-      const prev = JSON.parse(undoStack.pop());
-      images = prev.map(i => ({ ...i }));
-      renderAll();
-    }
+    if (historyIndex <= 0) return;
+    historyIndex--;
+    restore(history[historyIndex]);
+    renderAll(false);
   }
 
   function redo() {
-    if (redoStack.length > 0) {
-      undoStack.push(redoStack.pop());
-      const next = JSON.parse(undoStack.pop());
-      images = next.map(i => ({ ...i }));
-      renderAll();
-    }
+    if (historyIndex >= history.length - 1) return;
+    historyIndex++;
+    restore(history[historyIndex]);
+    renderAll(false);
   }
 
-  function renderAll() {
-    renderList();
-    renderCanvas();
-    fitToView();
-    saveState();
-  }
+  // ── Компоновка (полки + ручные координаты) ──
+  function packItems() {
+    var placed = [];
+    var auto = [];
 
-  // ── File Upload (chunked — one at a time) ──
-  dropZone.addEventListener('click', () => fileInput.click());
-  dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('drop-zone--active'); });
-  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drop-zone--active'));
-  dropZone.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('drop-zone--active'); handleFiles(e.dataTransfer.files); });
-  fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
-
-  canvasArea.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('drop-zone--active'); });
-  canvasArea.addEventListener('dragleave', () => dropZone.classList.remove('drop-zone--active'));
-  canvasArea.addEventListener('drop', (e) => { e.preventDefault(); dropZone.classList.remove('drop-zone--active'); handleFiles(e.dataTransfer.files); });
-
-  function handleFiles(files) {
-    clearErrors();
-    Array.from(files).forEach(file => {
-      if (!file.type.startsWith('image/png')) {
-        showError(`Неверный формат: ${file.name}. Только PNG.`);
-        return;
-      }
-      if (file.size > CFG.maxFileSize) {
-        showError(`Файл слишком большой (${file.name}). Макс. ${Math.round(CFG.maxFileSize / 1024 / 1024)}MB.`);
-        return;
-      }
-      if (typeof ymGoal === 'function') ymGoal('builder_upload', { file: file.name });
-      addImage(file);
-    });
-  }
-
-  function addImage(file) {
-    const id = nextId++;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        const hasTrans = checkTransparency(img);
-
-        let wCm = Math.min(SHEET_W, Math.round(img.naturalWidth / (CFG.preferredDpi / 2.54)));
-        if (wCm < 1) wCm = 5;
-        if (wCm > SHEET_W) wCm = SHEET_W;
-        const ratio = img.naturalHeight / img.naturalWidth;
-        let hCm = Math.round(wCm * ratio);
-        if (hCm < 1) hCm = 1;
-
-        const item = {
-          id, file, img, name: file.name,
-          wCm, hCm, qty: 1,
-          rotation: 0,
-          flipH: false,
-          flipV: false,
-          naturalW: img.naturalWidth, naturalH: img.naturalHeight,
-          fileId: null,
-          uploadState: 'uploading',
-          uploadProgress: 0,
-          hasTransparency: hasTrans,
-        };
-        images.push(item);
-        renderList();
-        renderCanvas();
-        fitToView();
-
-        uploadFile(item);
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function checkTransparency(img) {
-    const c = document.createElement('canvas');
-    c.width = img.naturalWidth;
-    c.height = img.naturalHeight;
-    const cctx = c.getContext('2d');
-    cctx.drawImage(img, 0, 0);
-    const data = cctx.getImageData(0, 0, img.naturalWidth, img.naturalHeight).data;
-    for (let i = 3; i < data.length; i += 4) {
-      if (data[i] < 255) return true;
-    }
-    return false;
-  }
-
-  function uploadFile(item) {
-    // Local demo mode: no server available — mark file as uploaded instantly
-    item.fileId = 'local-' + item.id;
-    item.uploadState = 'done';
-    item.uploadProgress = 100;
-    updateItemProgress(item);
-    updateOrderBtn();
-  }
-
-  function retryUpload(id) {
-    const item = images.find(i => i.id === id);
-    if (!item) return;
-    item.uploadState = 'uploading';
-    item.uploadProgress = 0;
-    item.uploadError = null;
-    renderList();
-    uploadFile(item);
-  }
-
-  function updateItemProgress(item) {
-    const el = document.querySelector(`.image-item[data-id="${item.id}"]`);
-    if (!el) return;
-    const bar = el.querySelector('.upload-progress__fill');
-    const status = el.querySelector('.upload-status');
-    if (bar) bar.style.width = item.uploadProgress + '%';
-    if (status) {
-      if (item.uploadState === 'done') {
-        status.className = 'upload-status upload-status--done';
-        status.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg>';
-      } else if (item.uploadState === 'error') {
-        status.className = 'upload-status upload-status--error';
-        status.textContent = '!';
-        status.title = item.uploadError || 'Error';
-      }
-    }
-  }
-
-  function allUploaded() {
-    return images.length > 0 && images.every(i => i.uploadState === 'done');
-  }
-
-  function updateOrderBtn() {
-    const ready = allUploaded();
-    orderBtn.disabled = !ready;
-    if (images.length > 0 && !ready) {
-      const uploading = images.filter(i => i.uploadState === 'uploading').length;
-      const errors = images.filter(i => i.uploadState === 'error').length;
-      if (errors > 0) {
-        orderBtn.title = `${errors} файл(ов) с ошибкой загрузки`;
-      } else if (uploading > 0) {
-        orderBtn.title = `Загрузка файлов... (${uploading})`;
-      }
-    } else {
-      orderBtn.title = '';
-    }
-  }
-
-  // ── Image List ──
-  function renderList() {
-    const emptyEl = document.querySelector('.image-list__empty');
-    if (emptyEl) emptyEl.style.display = images.length === 0 ? 'block' : 'none';
-    imageList.innerHTML = '';
-    let totalItems = 0;
-
-    images.forEach((item) => {
-      totalItems += item.qty;
-      const el = document.createElement('div');
-      el.className = 'image-item';
-      el.dataset.id = item.id;
-
-      let statusHtml = '';
-      if (item.uploadState === 'uploading') {
-        statusHtml = `<div class="upload-status upload-status--uploading"></div>`;
-      } else if (item.uploadState === 'done') {
-        statusHtml = `<div class="upload-status upload-status--done"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></div>`;
-      } else if (item.uploadState === 'error') {
-        statusHtml = `<div class="upload-status upload-status--error" title="${item.uploadError || 'Error'}">!</div>`;
-      }
-
-      let progressHtml = '';
-      if (item.uploadState === 'uploading') {
-        progressHtml = `<div class="upload-progress"><div class="upload-progress__fill" style="width:${item.uploadProgress}%"></div></div>`;
-      } else if (item.uploadState === 'error') {
-        progressHtml = `<div class="upload-error-row"><span class="upload-error-text">${item.uploadError || 'Ошибка'}</span><button type="button" class="upload-retry-btn" data-id="${item.id}" data-action="retry">Повторить</button></div>`;
-      }
-
-      let transparencyWarning = '';
-      if (!item.hasTransparency) {
-        transparencyWarning = `<div class="image-item__warn" title="Рекомендуется PNG с прозрачным фоном">⚠</div>`;
-      }
-
-      el.innerHTML = `
-        <div class="image-item__thumb">
-          <img src="${item.img.src}" alt="${item.name}">
-          ${statusHtml}
-          ${transparencyWarning}
-        </div>
-        <div class="image-item__info">
-          <div class="image-item__name" title="${item.name}">${item.name.replace(/\.png$/i, '')}</div>
-          <div class="image-item__dims">${item.naturalW}&times;${item.naturalH}</div>
-          ${progressHtml}
-          <div class="image-item__actions">
-            <button type="button" class="action-btn" data-id="${item.id}" data-action="rotate" aria-label="Поворот 90°" title="Поворот 90°">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 6 18 12 13 18"/></polyline></svg>
-            </button>
-            <button type="button" class="action-btn" data-id="${item.id}" data-action="flipH" aria-label="Отзернуть по горизонтали" title="Отзернуть по горизонтали">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h14M21 12l-7 7"/></svg>
-            </button>
-            <button type="button" class="action-btn" data-id="${item.id}" data-action="flipV" aria-label="Отзернуть по вертикали" title="Отзернуть по вертикали">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v14M12 12l7 -7"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="image-item__size">
-          <input type="number" value="${item.wCm}" min="1" max="${SHEET_W}" data-id="${item.id}" data-field="w" aria-label="Ш">
-          <span>&times;</span>
-          <input type="number" value="${item.hCm}" min="1" max="300" data-id="${item.id}" data-field="h" aria-label="В">
-          <div class="image-item__pos">
-            <label>X: <input type="number" value="${item.xPos || 0}" min="0" max="${SHEET_W}" data-id="${item.id}" data-field="x" aria-label="X"></label>
-            <label>Y: <input type="number" value="${item.yPos || 0}" min="0" max="9999" data-id="${item.id}" data-field="y" aria-label="Y"></label>
-          </div>
-        </div>
-        <div class="image-item__qty">
-          <button type="button" data-id="${item.id}" data-action="dec">&minus;</button>
-          <input type="number" class="image-item__qty-input" value="${item.qty}" min="1" max="999" data-id="${item.id}" data-field="qty" aria-label="Кол-во">
-          <button type="button" data-id="${item.id}" data-action="inc">+</button>
-        </div>
-        <button class="image-item__remove" data-id="${item.id}" data-action="remove" aria-label="Удалить">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
-      `;
-      imageList.appendChild(el);
-    });
-
-    // Events
-    imageList.querySelectorAll('input[data-field]').forEach(input => {
-      input.addEventListener('change', (e) => {
-        const id = parseInt(e.target.dataset.id);
-        const field = e.target.dataset.field;
-        const item = images.find(i => i.id === id);
-        if (!item) return;
-        let val = parseInt(e.target.value) || 1;
-        if (field === 'w') { val = Math.max(1, Math.min(SHEET_W, val)); item.wCm = val; }
-        else if (field === 'h') { val = Math.max(1, Math.min(300, val)); item.hCm = val; }
-        else if (field === 'qty') { val = Math.max(1, Math.min(999, val)); item.qty = val; }
-        else if (field === 'x') { val = Math.max(0, Math.min(SHEET_W, val)); item.xPos = val; }
-        else if (field === 'y') { val = Math.max(0, val); item.yPos = val; }
-        e.target.value = val;
-        if (field === 'qty') { renderList(); }
-        renderCanvas();
-      });
-    });
-
-    imageList.querySelectorAll('button[data-action]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        const id = parseInt(e.currentTarget.dataset.id);
-        const action = e.currentTarget.dataset.action;
-        const item = images.find(i => i.id === id);
-        if (!item) return;
-        if (action === 'inc') { item.qty++; renderList(); renderCanvas(); saveState(); }
-        if (action === 'dec' && item.qty > 1) { item.qty--; renderList(); renderCanvas(); saveState(); }
-        if (action === 'remove') { images = images.filter(i => i.id !== id); renderList(); renderCanvas(); updateOrderBtn(); saveState(); }
-        if (action === 'retry') { retryUpload(id); }
-        if (action === 'rotate') {
-          item.rotation = (item.rotation + 90) % 360;
-          if (item.rotation === 90 || item.rotation === 270) {
-            const tmp = item.wCm; item.wCm = item.hCm; item.hCm = tmp;
-          }
-          renderList(); renderCanvas(); saveState();
+    items.forEach(function (it) {
+      var manual = it.xPos !== null || it.yPos !== null;
+      for (var q = 0; q < it.qty; q++) {
+        if (manual && q === 0) {
+          // Первая копия — на заданных вручную координатах, остальные копии встают в авто-компоновку
+          placed.push(Object.assign({}, it, {
+            xPos: clamp(it.xPos === null ? 0 : it.xPos, 0, Math.max(0, SHEET_W - it.wCm)),
+            yPos: Math.max(0, it.yPos === null ? 0 : it.yPos)
+          }));
+        } else {
+          auto.push(Object.assign({}, it));
         }
-        if (action === 'flipH') { item.flipH = !item.flipH; renderList(); renderCanvas(); saveState(); }
-        if (action === 'flipV') { item.flipV = !item.flipV; renderList(); renderCanvas(); saveState(); }
-      });
-    });
-
-    // Undo / Redo
-    if (undoBtn) {
-      undoBtn.disabled = undoStack.length <= 1;
-      undoBtn.addEventListener('click', undo);
-    }
-    if (redoBtn) {
-      redoBtn.disabled = redoStack.length === 0;
-      redoBtn.addEventListener('click', redo);
-    }
-
-    layerCount.textContent = totalItems;
-    clearAllBtn.disabled = images.length === 0;
-    updateOrderBtn();
-  }
-
-  // ── Packing (shelf packing with manual coordinates) ──
-  function packImages() {
-    const items = [];
-    images.forEach(item => { for (let q = 0; q < item.qty; q++) items.push({ ...item, _q: q }); });
-
-    // Separate manual-positioned and auto-packed items
-    const manual = items.filter(it => it.xPos !== undefined && it.yPos !== undefined);
-    const auto = items.filter(it => it.xPos === undefined || it.yPos === undefined);
-
-    // Auto-pack items using shelf algorithm
-    const rows = [];
-    let row = { items: [], x: 0, maxH: 0 };
-    auto.sort((a, b) => b.hCm - a.hCm);
-
-    let rowY = 0;
-    auto.forEach(item => {
-      if (row.x + item.wCm <= SHEET_W && row.items.length > 0) {
-        row.items.push({ ...item, xPos: row.x, yPos: rowY });
-        row.x += item.wCm + GAP_CM;
-        row.maxH = Math.max(row.maxH, item.hCm);
-      } else if (item.wCm <= SHEET_W) {
-        if (row.items.length > 0) {
-          rows.push(row);
-          rowY += row.maxH + GAP_CM;
-        }
-        row = { items: [{ ...item, xPos: 0, yPos: rowY }], x: item.wCm + GAP_CM, maxH: item.hCm };
       }
     });
-    if (row.items.length > 0) rows.push(row);
 
-    // Flatten: manual items keep their coordinates; auto items get packed coordinates
-    const all = [];
-    rows.forEach(row => row.items.forEach(it => all.push(it)));
-    manual.forEach(it => all.push(it));
+    auto.sort(function (a, b) { return (b.hCm - a.hCm) || (b.wCm - a.wCm); });
 
-    return all;
+    var rowX = 0, rowY = 0, rowH = 0, rowCount = 0;
+    auto.forEach(function (it) {
+      if (rowCount > 0 && rowX + it.wCm > SHEET_W + 1e-9) {
+        rowY += rowH + GAP_CM;
+        rowX = 0;
+        rowH = 0;
+        rowCount = 0;
+      }
+      it.xPos = rowX;
+      it.yPos = rowY;
+      rowX += it.wCm + GAP_CM;
+      rowH = Math.max(rowH, it.hCm);
+      rowCount++;
+      placed.push(it);
+    });
+
+    return placed;
   }
 
-  function getTotalHeight(items) {
-    let maxY = 0;
-    items.forEach(it => {
-      const bottom = (it.yPos || 0) + it.hCm;
+  function totalHeight(placed) {
+    var maxY = 0;
+    placed.forEach(function (it) {
+      var bottom = it.yPos + it.hCm;
       if (bottom > maxY) maxY = bottom;
     });
     return maxY;
   }
 
-  // ── Canvas Rendering (screen preview only, 96 DPI) ──
+  function calcPrice(lengthCm) {
+    var meters = Math.max(1, Math.ceil(lengthCm / 100 - 1e-9));
+    var price = Math.max(CFG.minOrderPrice, meters * CFG.pricePerMeter);
+    return { meters: meters, price: price };
+  }
+
+  function allUploaded() {
+    return items.length > 0 && items.every(function (i) { return i.uploadState === 'done'; });
+  }
+
+  function syncControls() {
+    clearAllBtn.disabled = items.length === 0;
+    exportBtn.disabled = items.length === 0 || exporting;
+    orderBtn.disabled = !allUploaded();
+    updateHistoryButtons();
+  }
+
+  // ── Загрузка файлов ──
+  dropZone.addEventListener('click', function (e) {
+    if (e.target === fileInput) return;
+    fileInput.click();
+  });
+  dropZone.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    dropZone.classList.add('drop-zone--active');
+  });
+  dropZone.addEventListener('dragleave', function () {
+    dropZone.classList.remove('drop-zone--active');
+  });
+  dropZone.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dropZone.classList.remove('drop-zone--active');
+    handleFiles(e.dataTransfer.files);
+  });
+  fileInput.addEventListener('change', function () {
+    handleFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  canvasArea.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    dropZone.classList.add('drop-zone--active');
+  });
+  canvasArea.addEventListener('dragleave', function () {
+    dropZone.classList.remove('drop-zone--active');
+  });
+  canvasArea.addEventListener('drop', function (e) {
+    e.preventDefault();
+    dropZone.classList.remove('drop-zone--active');
+    handleFiles(e.dataTransfer.files);
+  });
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+  function handleFiles(files) {
+    clearErrors();
+    if (!files || !files.length) return;
+    Array.prototype.forEach.call(files, function (file) {
+      var isPng = file.type === 'image/png' || /\.png$/i.test(file.name);
+      if (!isPng) {
+        showError('Неверный формат: ' + file.name + '. Только PNG.');
+        return;
+      }
+      if (file.size > CFG.maxFileSize) {
+        showError('Файл слишком большой (' + file.name + '). Макс. ' + Math.round(CFG.maxFileSize / 1024 / 1024) + ' МБ.');
+        return;
+      }
+      addImage(file);
+    });
+  }
+
+  function addImage(file) {
+    var id = nextId++;
+    var reader = new FileReader();
+    reader.onerror = function () {
+      showError('Не удалось прочитать файл ' + file.name + '.');
+    };
+    reader.onload = function (ev) {
+      var img = new Image();
+      img.onerror = function () {
+        showError('Не удалось открыть изображение ' + file.name + '.');
+      };
+      img.onload = function () {
+        var hasTrans = checkTransparency(img);
+
+        var wCm = round1(img.naturalWidth / (EXPORT_DPI / 2.54));
+        wCm = clamp(wCm, 1, SHEET_W);
+        var hCm = round1(wCm * img.naturalHeight / img.naturalWidth);
+        hCm = Math.max(1, hCm);
+        if (hCm > MAX_SHEET_H_CM) {
+          hCm = MAX_SHEET_H_CM;
+          wCm = clamp(round1(hCm * img.naturalWidth / img.naturalHeight), 1, SHEET_W);
+        }
+
+        assets.set(id, { img: img, src: ev.target.result, file: file });
+        items.push({
+          id: id,
+          name: file.name,
+          wCm: wCm,
+          hCm: hCm,
+          qty: 1,
+          xPos: null,
+          yPos: null,
+          rotation: 0,
+          flipH: false,
+          flipV: false,
+          naturalW: img.naturalWidth,
+          naturalH: img.naturalHeight,
+          hasTransparency: hasTrans,
+          uploadState: 'done',
+          uploadProgress: 100
+        });
+        commit();
+        renderList();
+        renderCanvas();
+        fitToView();
+        if (typeof ymGoal === 'function') ymGoal('builder_upload', { file: file.name });
+      };
+      img.src = ev.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function checkTransparency(img) {
+    try {
+      var max = 128;
+      var s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      var w = Math.max(1, Math.round(img.naturalWidth * s));
+      var h = Math.max(1, Math.round(img.naturalHeight * s));
+      var c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      var cx = c.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(img, 0, 0, w, h);
+      var data = cx.getImageData(0, 0, w, h).data;
+      for (var i = 3; i < data.length; i += 4) {
+        if (data[i] < 250) return true;
+      }
+      return false;
+    } catch (err) {
+      return true;
+    }
+  }
+
+  function itemWarnings(item) {
+    var list = [];
+    if (!item.hasTransparency) {
+      list.push('Фон не прозрачный. Рекомендуется PNG с прозрачным фоном.');
+    }
+    var basePx = (item.rotation % 180 === 0) ? item.naturalW : item.naturalH;
+    var dpi = basePx / (item.wCm / 2.54);
+    if (dpi < EXPORT_DPI - 5) {
+      list.push('Разрешение при ширине ' + fmt(item.wCm) + ' см: ' + Math.round(dpi) + ' DPI. Нужно от ' + EXPORT_DPI + ' DPI.');
+    }
+    return list;
+  }
+
+  // ── Список изображений ──
+  function buildItemEl(item) {
+    var el = document.createElement('div');
+    el.className = 'image-item';
+    el.dataset.id = item.id;
+
+    var warnings = itemWarnings(item);
+    var warnHtml = warnings.length
+      ? '<div class="image-item__warn" title="' + escapeHtml(warnings.join(' ')) + '">⚠</div>'
+      : '';
+
+    var manualX = item.xPos !== null;
+    var manualY = item.yPos !== null;
+
+    el.innerHTML =
+      '<div class="image-item__thumb">' +
+        '<img src="' + assets.get(item.id).src + '" alt="' + escapeHtml(item.name) + '">' +
+        '<div class="upload-status upload-status--done"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg></div>' +
+        warnHtml +
+      '</div>' +
+      '<div class="image-item__info">' +
+        '<div class="image-item__name" title="' + escapeHtml(item.name) + '">' + escapeHtml(item.name.replace(/\.png$/i, '')) + '</div>' +
+        '<div class="image-item__dims">' + item.naturalW + '&times;' + item.naturalH + '</div>' +
+        '<div class="image-item__actions">' +
+          '<button type="button" class="action-btn" data-id="' + item.id + '" data-action="rotate" aria-label="Поворот 90°" title="Поворот 90°">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>' +
+          '</button>' +
+          '<button type="button" class="action-btn" data-id="' + item.id + '" data-action="flipH" aria-label="Отразить по горизонтали" title="Отразить по горизонтали">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M8 7l-4 5 4 5z"/><path d="M16 7l4 5-4 5z"/></svg>' +
+          '</button>' +
+          '<button type="button" class="action-btn" data-id="' + item.id + '" data-action="flipV" aria-label="Отразить по вертикали" title="Отразить по вертикали">' +
+            '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M7 8l5-4 5 4z"/><path d="M7 16l5 4 5-4z"/></svg>' +
+          '</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="image-item__size">' +
+        '<input type="number" step="0.5" value="' + fmt(item.wCm) + '" min="1" max="' + SHEET_W + '" data-id="' + item.id + '" data-field="w" aria-label="Ширина, см">' +
+        '<span>&times;</span>' +
+        '<input type="number" step="0.5" value="' + fmt(item.hCm) + '" min="1" max="' + MAX_SHEET_H_CM + '" data-id="' + item.id + '" data-field="h" aria-label="Высота, см">' +
+        '<div class="image-item__pos">' +
+          '<label>X: <input type="number" step="0.5" value="' + (manualX ? fmt(item.xPos) : '') + '" placeholder="авто" min="0" max="' + SHEET_W + '" data-id="' + item.id + '" data-field="x" aria-label="X, см"></label>' +
+          '<label>Y: <input type="number" step="0.5" value="' + (manualY ? fmt(item.yPos) : '') + '" placeholder="авто" min="0" max="' + MAX_SHEET_H_CM + '" data-id="' + item.id + '" data-field="y" aria-label="Y, см"></label>' +
+        '</div>' +
+      '</div>' +
+      '<div class="image-item__qty">' +
+        '<button type="button" data-id="' + item.id + '" data-action="dec" aria-label="Уменьшить количество">&minus;</button>' +
+        '<input type="number" class="image-item__qty-input" step="1" value="' + item.qty + '" min="1" max="' + MAX_QTY + '" data-id="' + item.id + '" data-field="qty" aria-label="Количество">' +
+        '<button type="button" data-id="' + item.id + '" data-action="inc" aria-label="Увеличить количество">+</button>' +
+      '</div>' +
+      '<button type="button" class="image-item__remove" data-id="' + item.id + '" data-action="remove" aria-label="Удалить" title="Удалить">' +
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>' +
+      '</button>';
+    return el;
+  }
+
+  function renderList() {
+    var frag = document.createDocumentFragment();
+    var totalItems = 0;
+
+    items.forEach(function (item) {
+      totalItems += item.qty;
+      frag.appendChild(buildItemEl(item));
+    });
+
+    if (emptyEl) {
+      emptyEl.style.display = items.length === 0 ? 'block' : 'none';
+      imageList.replaceChildren(frag, emptyEl);
+    } else {
+      imageList.replaceChildren(frag);
+    }
+
+    layerCount.textContent = totalItems;
+    syncControls();
+  }
+
+  // ── События списка (делегирование) ──
+  imageList.addEventListener('change', function (e) {
+    var input = e.target.closest ? e.target.closest('input[data-field]') : null;
+    if (!input) return;
+    var item = items.find(function (i) { return i.id === Number(input.dataset.id); });
+    if (!item) return;
+
+    var field = input.dataset.field;
+    var raw = input.value.trim();
+    var num = raw === '' ? NaN : parseFloat(raw.replace(',', '.'));
+
+    if (field === 'w') {
+      item.wCm = clamp(round1(isFinite(num) ? num : item.wCm), 1, SHEET_W);
+      if (item.xPos !== null) item.xPos = clamp(item.xPos, 0, Math.max(0, SHEET_W - item.wCm));
+    } else if (field === 'h') {
+      item.hCm = clamp(round1(isFinite(num) ? num : item.hCm), 1, MAX_SHEET_H_CM);
+      if (item.yPos !== null) item.yPos = clamp(item.yPos, 0, Math.max(0, MAX_SHEET_H_CM - item.hCm));
+    } else if (field === 'qty') {
+      item.qty = clamp(Math.round(isFinite(num) ? num : item.qty), 1, MAX_QTY);
+    } else if (field === 'x') {
+      if (raw === '') {
+        item.xPos = null;
+        if (item.yPos !== null) item.yPos = clamp(item.yPos, 0, MAX_SHEET_H_CM);
+      } else {
+        item.xPos = clamp(round1(isFinite(num) ? num : 0), 0, Math.max(0, SHEET_W - item.wCm));
+        if (item.yPos === null) item.yPos = 0;
+      }
+    } else if (field === 'y') {
+      if (raw === '') {
+        item.yPos = null;
+        if (item.xPos !== null) item.xPos = clamp(item.xPos, 0, SHEET_W);
+      } else {
+        item.yPos = clamp(round1(isFinite(num) ? num : 0), 0, Math.max(0, MAX_SHEET_H_CM - item.hCm));
+        if (item.xPos === null) item.xPos = 0;
+      }
+    }
+
+    if (item.xPos === null && item.yPos === null) {
+      // полностью автоматическая позиция
+    } else if (item.xPos === null) {
+      item.xPos = 0;
+    } else if (item.yPos === null) {
+      item.yPos = 0;
+    }
+
+    commit();
+    renderList();
+    renderCanvas();
+  });
+
+  imageList.addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('button[data-action]') : null;
+    if (!btn) return;
+    var item = items.find(function (i) { return i.id === Number(btn.dataset.id); });
+    if (!item) return;
+    var action = btn.dataset.action;
+
+    if (action === 'inc') {
+      item.qty = Math.min(MAX_QTY, item.qty + 1);
+    } else if (action === 'dec') {
+      if (item.qty <= 1) return;
+      item.qty = item.qty - 1;
+    } else if (action === 'remove') {
+      items = items.filter(function (i) { return i.id !== item.id; });
+    } else if (action === 'rotate') {
+      item.rotation = (item.rotation + 90) % 360;
+      var tmp = item.wCm;
+      item.wCm = clamp(item.hCm, 1, SHEET_W);
+      item.hCm = clamp(tmp, 1, MAX_SHEET_H_CM);
+      if (item.xPos !== null) item.xPos = clamp(item.xPos, 0, Math.max(0, SHEET_W - item.wCm));
+      if (item.yPos !== null) item.yPos = clamp(item.yPos, 0, Math.max(0, MAX_SHEET_H_CM - item.hCm));
+    } else if (action === 'flipH') {
+      item.flipH = !item.flipH;
+    } else if (action === 'flipV') {
+      item.flipV = !item.flipV;
+    } else {
+      return;
+    }
+
+    commit();
+    renderList();
+    renderCanvas();
+    updatePriceDom();
+  });
+
+  // ── Отрисовка ──
+  function drawItem(g, item, scale, opts) {
+    var asset = assets.get(item.id);
+    if (!asset) return;
+    var x = item.xPos * scale;
+    var y = item.yPos * scale;
+    var w = item.wCm * scale;
+    var h = item.hCm * scale;
+
+    g.save();
+    g.translate(x + w / 2, y + h / 2);
+    if (item.rotation) g.rotate(item.rotation * Math.PI / 180);
+    if (item.flipH) g.scale(-1, 1);
+    if (item.flipV) g.scale(1, -1);
+
+    if (opts.checker) {
+      var cs = opts.checkerSize || 6;
+      g.beginPath();
+      g.rect(-w / 2, -h / 2, w, h);
+      g.clip();
+      for (var cy = 0; cy < h; cy += cs) {
+        for (var cx = 0; cx < w; cx += cs) {
+          g.fillStyle = ((Math.floor(cx / cs) + Math.floor(cy / cs)) % 2) ? '#f0f0f0' : '#fafafa';
+          g.fillRect(-w / 2 + cx, -h / 2 + cy, cs, cs);
+        }
+      }
+    }
+
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(asset.img, -w / 2, -h / 2, w, h);
+    g.restore();
+
+    if (opts.border) {
+      g.strokeStyle = 'rgba(99, 102, 241, 0.25)';
+      g.lineWidth = opts.borderWidth || 1;
+      g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+  }
+
   function renderCanvas() {
-    const hasImages = images.length > 0;
+    var hasImages = items.length > 0;
     canvasEmpty.classList.toggle('canvas-empty--hidden', hasImages);
     artboard.style.display = hasImages ? '' : 'none';
 
     if (!hasImages) {
-      canvas.width = 0; canvas.height = 0;
+      canvas.width = 0;
+      canvas.height = 0;
+      lastPlaced = [];
+      lastTotalH = 0;
       updatePrice(0);
+      canvasArea.classList.remove('builder-canvas-area--panable');
       return;
     }
 
-    const rows = packImages();
-    const totalH = getTotalHeight(rows);
-    const cW = SHEET_W * PX_PER_CM;
-    const cH = totalH * PX_PER_CM;
+    var placed = packItems();
+    var totalH = Math.max(totalHeight(placed), 0.1);
+    lastPlaced = placed;
+    lastTotalH = totalH;
+
+    var cW = Math.round(SHEET_W * PX_PER_CM);
+    var cH = Math.max(1, Math.round(totalH * PX_PER_CM));
 
     canvas.width = cW;
     canvas.height = cH;
@@ -445,85 +585,78 @@
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, cW, cH);
 
-    // Grid
+    // Сетка 1 см
     ctx.strokeStyle = 'rgba(0,0,0,0.04)';
     ctx.lineWidth = 0.5;
-    for (let x = 0; x <= SHEET_W; x++) {
-      ctx.beginPath(); ctx.moveTo(x * PX_PER_CM, 0); ctx.lineTo(x * PX_PER_CM, cH); ctx.stroke();
+    for (var x = 0; x <= SHEET_W; x++) {
+      ctx.beginPath();
+      ctx.moveTo(x * PX_PER_CM, 0);
+      ctx.lineTo(x * PX_PER_CM, cH);
+      ctx.stroke();
     }
-    for (let y = 0; y <= totalH; y++) {
-      ctx.beginPath(); ctx.moveTo(0, y * PX_PER_CM); ctx.lineTo(cW, y * PX_PER_CM); ctx.stroke();
+    for (var y = 0; y <= totalH; y++) {
+      ctx.beginPath();
+      ctx.moveTo(0, y * PX_PER_CM);
+      ctx.lineTo(cW, y * PX_PER_CM);
+      ctx.stroke();
     }
 
-    // Draw images
-    rows.forEach(item => {
-      const x = item.xPos * PX_PER_CM;
-      const y = item.yPos * PX_PER_CM;
-      const w = item.wCm * PX_PER_CM;
-      const h = item.hCm * PX_PER_CM;
-
-        ctx.save();
-        ctx.translate(x + w/2, y + h/2);
-
-        if (item.rotation !== 0) {
-          ctx.rotate((item.rotation * Math.PI) / 180);
-        }
-        if (item.flipH) ctx.scale(-1, 1);
-        if (item.flipV) ctx.scale(1, -1);
-
-        // Checkerboard for transparency visualization
-        const cs = 6;
-        ctx.beginPath(); ctx.rect(-w/2, -h/2, w, h); ctx.clip();
-        for (let cy = 0; cy < h; cy += cs) {
-          for (let cx = 0; cx < w; cx += cs) {
-            ctx.fillStyle = ((Math.floor(cx/cs) + Math.floor(cy/cs)) % 2) ? '#f0f0f0' : '#fafafa';
-            ctx.fillRect(-w/2 + cx, -h/2 + cy, cs, cs);
-          }
-        }
-
-        ctx.drawImage(item.img, -w/2, -h/2, w, h);
-        ctx.restore();
-
-        ctx.strokeStyle = 'rgba(99, 102, 241, 0.25)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    placed.forEach(function (item) {
+      drawItem(ctx, item, PX_PER_CM, { checker: true, checkerSize: 6, border: true, borderWidth: 1 });
     });
 
-    // Rulers — prominent centimeter markings on both axes
+    // Линейки в сантиметрах
+    var fontFamily = getComputedStyle(document.body).getPropertyValue('--font-heading').trim() || 'sans-serif';
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
-    ctx.font = `${Math.max(10, PX_PER_CM * 0.3)}px ${getComputedStyle(document.body).getPropertyValue('--font-heading')}`;
+    ctx.font = Math.max(10, PX_PER_CM * 0.3) + 'px ' + fontFamily;
     ctx.textBaseline = 'top';
-    for (let x = 0; x <= SHEET_W; x++) {
-      const px = x * PX_PER_CM;
-      const tickH = (x % 5 === 0) ? 10 : 5;
+    for (var rx = 0; rx <= SHEET_W; rx++) {
+      var px = rx * PX_PER_CM;
+      var tickH = (rx % 5 === 0) ? 10 : 5;
       ctx.fillRect(px, 0, 1, tickH);
-      ctx.fillText(x + ' см', px + 2, 2);
+      ctx.fillText(rx + ' см', px + 2, 2);
     }
     ctx.textBaseline = 'middle';
-    for (let y = 0; y <= totalH; y++) {
-      const py = y * PX_PER_CM;
-      const tickW = (y % 5 === 0) ? 10 : 5;
+    for (var ry = 0; ry <= totalH; ry++) {
+      var py = ry * PX_PER_CM;
+      var tickW = (ry % 5 === 0) ? 10 : 5;
       ctx.fillRect(0, py, tickW, 1);
-      ctx.save(); ctx.translate(3, py); ctx.fillText(y + ' см', 0, 0); ctx.restore();
+      ctx.save();
+      ctx.translate(3, py);
+      ctx.fillText(ry + ' см', 0, 0);
+      ctx.restore();
     }
 
-    artboardLabel.textContent = `${SHEET_W} \u00d7 ${totalH.toFixed(1)} \u0441\u043c`;
+    artboardLabel.textContent = SHEET_W + ' × ' + totalH.toFixed(1) + ' см';
     updatePrice(totalH);
-    canvasArea.classList.toggle('builder-canvas-area--panable', images.length > 0);
+    canvasArea.classList.toggle('builder-canvas-area--panable', items.length > 0);
   }
 
   function updatePrice(lengthCm) {
-    const meters = Math.ceil(lengthCm / 100);
-    const price = meters * CFG.pricePerMeter;
-    totalPriceEl.textContent = `${price.toLocaleString('ru-RU')} \u20bd`;
-    sheetMetaEl.textContent = `${SHEET_W} \u00d7 ${lengthCm.toFixed(1)} \u0441\u043c`;
-    updateOrderBtn();
+    var price = lengthCm > 0 ? calcPrice(lengthCm).price : 0;
+    totalPriceEl.textContent = price.toLocaleString('ru-RU') + ' ₽';
+    sheetMetaEl.textContent = SHEET_W + ' × ' + lengthCm.toFixed(1) + ' см';
+    totalPriceEl.title = lengthCm > 0 && lengthCm < CFG.minOrderCm
+      ? 'Минимальная длина заказа — ' + CFG.minOrderCm + ' см'
+      : '';
+    syncControls();
   }
 
-  // ── Zoom & Pan ──
+  function updatePriceDom() {
+    var totalH = lastTotalH;
+    if (totalH > 0) updatePrice(totalH);
+  }
+
+  function renderAll(fit) {
+    renderList();
+    renderCanvas();
+    if (fit) fitToView();
+  }
+
+  // ── Масштаб и перемещение вида ──
   function setZoom(z) {
-    zoom = Math.max(0.08, Math.min(5, z));
-    const pct = Math.round(zoom * 100);
+    zoom = clamp(z, 0.08, 5);
+    var pct = Math.round(zoom * 100);
     if (pct === 100) {
       zoomLevelEl.textContent = '1:1';
       zoomLevelEl.title = 'Реальный масштаб';
@@ -535,187 +668,261 @@
   }
 
   function updateArtboardTransform() {
-    artboard.style.transform = `translate(calc(-50% + ${panX}px), calc(-50% + ${panY}px)) scale(${zoom})`;
+    artboard.style.transform = 'translate(calc(-50% + ' + panX + 'px), calc(-50% + ' + panY + 'px)) scale(' + zoom + ')';
   }
 
   function fitToView() {
     if (!canvas.width) return;
-    const area = canvasArea.getBoundingClientRect();
-    const pad = 60;
-    const scaleX = (area.width - pad * 2) / canvas.width;
-    const scaleY = (area.height - pad * 2) / canvas.height;
-    const fitZoom = Math.min(scaleX, scaleY, 2);
-    panX = 0; panY = 0;
+    var area = canvasArea.getBoundingClientRect();
+    var pad = 60;
+    var scaleX = (area.width - pad * 2) / canvas.width;
+    var scaleY = (area.height - pad * 2) / canvas.height;
+    var fitZoom = Math.min(scaleX, scaleY, 2);
+    if (!isFinite(fitZoom) || fitZoom <= 0) fitZoom = 0.08;
+    panX = 0;
+    panY = 0;
     setZoom(fitZoom);
   }
 
   function setRealScale() {
-    panX = 0; panY = 0;
+    panX = 0;
+    panY = 0;
     setZoom(1);
   }
 
-  zoomInBtn.addEventListener('click', () => setZoom(zoom * 1.25));
-  zoomOutBtn.addEventListener('click', () => setZoom(zoom / 1.25));
+  zoomInBtn.addEventListener('click', function () { setZoom(zoom * 1.25); });
+  zoomOutBtn.addEventListener('click', function () { setZoom(zoom / 1.25); });
   zoomFitBtn.addEventListener('click', fitToView);
   zoomLevelEl.addEventListener('click', setRealScale);
   zoomRealBtn.addEventListener('click', setRealScale);
 
-  canvasArea.addEventListener('wheel', (e) => {
+  canvasArea.addEventListener('wheel', function (e) {
     e.preventDefault();
-    const delta = e.deltaY > 0 ? 0.9 : 1.1;
+    var delta = e.deltaY > 0 ? 0.9 : 1.1;
     setZoom(zoom * delta);
   }, { passive: false });
 
-  let spaceDown = false;
-  document.addEventListener('keydown', (e) => { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); spaceDown = true; canvasArea.classList.add('builder-canvas-area--panning'); } });
-  document.addEventListener('keyup', (e) => { if (e.code === 'Space') { spaceDown = false; canvasArea.classList.remove('builder-canvas-area--panning'); } });
+  // ── Перетаскивание принтов и панорамирование (мышь + сенсор) ──
+  function clientToSheet(e) {
+    var rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height || lastTotalH <= 0) return null;
+    return {
+      cmX: (e.clientX - rect.left) / rect.width * SHEET_W,
+      cmY: (e.clientY - rect.top) / rect.height * lastTotalH
+    };
+  }
 
-  canvasArea.addEventListener('mousedown', (e) => {
-    if (e.button === 0 || spaceDown) {
-      e.preventDefault();
-      isPanning = true;
-      panStart = { x: e.clientX - panX, y: e.clientY - panY };
+  function hitTest(cmX, cmY) {
+    for (var i = lastPlaced.length - 1; i >= 0; i--) {
+      var p = lastPlaced[i];
+      if (cmX >= p.xPos && cmX <= p.xPos + p.wCm && cmY >= p.yPos && cmY <= p.yPos + p.hCm) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  function syncPosInputs(item) {
+    var inputs = imageList.querySelectorAll('input[data-id="' + item.id + '"][data-field]');
+    Array.prototype.forEach.call(inputs, function (inp) {
+      if (inp.dataset.field === 'x') inp.value = item.xPos === null ? '' : fmt(item.xPos);
+      if (inp.dataset.field === 'y') inp.value = item.yPos === null ? '' : fmt(item.yPos);
+    });
+  }
+
+  canvasArea.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    if (e.target.closest && e.target.closest('.zoom-controls, button, a, input, label')) return;
+
+    var pt = clientToSheet(e);
+    var placement = null;
+    if (!spaceDown && e.button === 0 && pt) placement = hitTest(pt.cmX, pt.cmY);
+
+    var targetItem = null;
+    if (placement) {
+      targetItem = items.find(function (i) { return i.id === placement.id; });
+    }
+
+    e.preventDefault();
+    if (canvasArea.setPointerCapture) {
+      try { canvasArea.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+
+    if (targetItem) {
+      drag = {
+        type: 'item',
+        item: targetItem,
+        startCm: pt,
+        startX: placement.xPos,
+        startY: placement.yPos,
+        moved: false,
+        pointerId: e.pointerId
+      };
+      canvasArea.classList.add('builder-canvas-area--item-drag');
+    } else {
+      drag = {
+        type: 'pan',
+        startX: e.clientX - panX,
+        startY: e.clientY - panY,
+        pointerId: e.pointerId
+      };
       canvasArea.classList.add('builder-canvas-area--panning');
     }
   });
 
-  window.addEventListener('mousemove', (e) => {
-    if (!isPanning) return;
-    panX = e.clientX - panStart.x;
-    panY = e.clientY - panStart.y;
-    updateArtboardTransform();
+  window.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (drag.type === 'pan') {
+      panX = e.clientX - drag.startX;
+      panY = e.clientY - drag.startY;
+      updateArtboardTransform();
+      return;
+    }
+    var pt = clientToSheet(e);
+    if (!pt) return;
+    var it = drag.item;
+    it.xPos = clamp(round1(drag.startX + (pt.cmX - drag.startCm.cmX)), 0, Math.max(0, SHEET_W - it.wCm));
+    it.yPos = clamp(round1(drag.startY + (pt.cmY - drag.startCm.cmY)), 0, Math.max(0, MAX_SHEET_H_CM - it.hCm));
+    drag.moved = true;
+    renderCanvas();
+    syncPosInputs(it);
   });
 
-  window.addEventListener('mouseup', () => {
-    if (isPanning) {
-      isPanning = false;
+  function endDrag(e) {
+    if (!drag) return;
+    if (e && e.pointerId !== undefined && e.pointerId !== drag.pointerId) return;
+    var wasItemDrag = drag.type === 'item' && drag.moved;
+    drag = null;
+    canvasArea.classList.remove('builder-canvas-area--panning', 'builder-canvas-area--item-drag');
+    if (wasItemDrag) {
+      commit();
+      renderList();
+      renderCanvas();
+    }
+  }
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  document.addEventListener('keydown', function (e) {
+    if (e.code === 'Space' && !isEditable(e.target)) {
+      e.preventDefault();
+      spaceDown = true;
+      if (items.length) canvasArea.classList.add('builder-canvas-area--panable');
+    }
+    if (e.key === 'Escape' && orderModal.classList.contains('modal--open')) closeModal();
+    if ((e.ctrlKey || e.metaKey) && !isEditable(e.target)) {
+      if (e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+      if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) { e.preventDefault(); redo(); }
+    }
+  });
+  document.addEventListener('keyup', function (e) {
+    if (e.code === 'Space') {
+      spaceDown = false;
       canvasArea.classList.remove('builder-canvas-area--panning');
     }
   });
 
-  // ── Clear ──
-  clearAllBtn.addEventListener('click', () => {
-    if (confirm('Удалить все изображения?')) {
-      images = [];
-      renderList();
-      renderCanvas();
-    }
+  // ── Кнопки управления ──
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+
+  clearAllBtn.addEventListener('click', function () {
+    if (items.length === 0) return;
+    if (!window.confirm('Удалить все изображения?')) return;
+    items = [];
+    commit();
+    renderAll(false);
   });
 
-    // ── Export sheet as high-res PNG (300 DPI) ──
-    exportBtn.addEventListener('click', () => exportSheet());
+  // ── Экспорт листа в PNG (300 DPI, прозрачный фон) ──
+  function exportSheet() {
+    if (exporting || items.length === 0) return;
 
-    function exportSheet() {
-      if (images.length === 0) return;
-
-      const rows = packImages();
-      const totalH = getTotalHeight(rows);
-
-      const printW = Math.round(SHEET_W * PX_PER_CM_PRINT);
-      const printH = Math.round(totalH * PX_PER_CM_PRINT);
-
-      const pCanvas = document.createElement('canvas');
-      pCanvas.width = printW;
-      pCanvas.height = printH;
-      const pCtx = pCanvas.getContext('2d');
-
-      // White background
-      pCtx.fillStyle = '#ffffff';
-      pCtx.fillRect(0, 0, printW, printH);
-
-      // Grid
-      pCtx.strokeStyle = 'rgba(0,0,0,0.04)';
-      pCtx.lineWidth = 0.5;
-      for (let x = 0; x <= SHEET_W; x++) {
-        pCtx.beginPath();
-        pCtx.moveTo(x * PX_PER_CM_PRINT, 0);
-        pCtx.lineTo(x * PX_PER_CM_PRINT, printH);
-        pCtx.stroke();
-      }
-      for (let y = 0; y <= totalH; y++) {
-        pCtx.beginPath();
-        pCtx.moveTo(0, y * PX_PER_CM_PRINT);
-        pCtx.lineTo(printW, y * PX_PER_CM_PRINT);
-        pCtx.stroke();
-      }
-
-      // Draw images
-      rows.forEach(item => {
-        const x = item.xPos * PX_PER_CM_PRINT;
-        const y = item.yPos * PX_PER_CM_PRINT;
-        const w = item.wCm * PX_PER_CM_PRINT;
-        const h = item.hCm * PX_PER_CM_PRINT;
-
-          pCtx.save();
-          pCtx.translate(x + w/2, y + h/2);
-
-          if (item.rotation !== 0) {
-            pCtx.rotate((item.rotation * Math.PI) / 180);
-          }
-          if (item.flipH) pCtx.scale(-1, 1);
-          if (item.flipV) pCtx.scale(1, -1);
-
-          // Checkerboard for transparency visualization
-          const cs = 12;
-          pCtx.beginPath(); pCtx.rect(-w/2, -h/2, w, h); pCtx.clip();
-          for (let cy = 0; cy < h; cy += cs) {
-            for (let cx = 0; cx < w; cx += cs) {
-              pCtx.fillStyle = ((Math.floor(cx/cs) + Math.floor(cy/cs)) % 2) ? '#f0f0f0' : '#fafafa';
-              pCtx.fillRect(-w/2 + cx, -h/2 + cy, cs, cs);
-            }
-          }
-
-          pCtx.drawImage(item.img, -w/2, -h/2, w, h);
-          pCtx.restore();
-
-          // Border
-          pCtx.strokeStyle = 'rgba(99, 102, 241, 0.25)';
-          pCtx.lineWidth = 2;
-          pCtx.strokeRect(x + 1, y + 1, w - 2, h - 2);
-      });
-
-      // Rulers
-      pCtx.fillStyle = 'rgba(0,0,0,0.45)';
-      pCtx.font = '12px sans-serif';
-      pCtx.textBaseline = 'top';
-      for (let x = 0; x <= SHEET_W; x++) {
-        const px = x * PX_PER_CM_PRINT;
-        const tickH = (x % 5 === 0) ? 10 : 5;
-        pCtx.fillRect(px, 0, 1, tickH);
-        pCtx.fillText(x + ' см', px + 2, 2);
-      }
-      pCtx.textBaseline = 'middle';
-      for (let y = 0; y <= totalH; y++) {
-        const py = y * PX_PER_CM_PRINT;
-        const tickW = (y % 5 === 0) ? 10 : 5;
-        pCtx.fillRect(0, py, tickW, 1);
-        pCtx.save(); pCtx.translate(3, py); pCtx.fillText(y + ' см', 0, 0); pCtx.restore();
-      }
-
-      // Download
-      const link = document.createElement('a');
-      link.download = `gangsheet_${Date.now()}.png`;
-      link.href = pCanvas.toDataURL('image/png');
-      link.click();
+    var placed = packItems();
+    var totalH = Math.max(totalHeight(placed), 0.1);
+    if (totalH > MAX_SHEET_H_CM) {
+      showError('Лист длиннее ' + MAX_SHEET_H_CM + ' см. Экспорт невозможен — уменьшите длину листа.');
+      return;
     }
 
-  // ── Order Modal ──
+    var printW = Math.round(SHEET_W * PX_PER_CM_PRINT);
+    var printH = Math.max(1, Math.round(totalH * PX_PER_CM_PRINT));
+
+    exporting = true;
+    exportBtn.disabled = true;
+    var labelNode = Array.prototype.find.call(exportBtn.childNodes, function (n) {
+      return n.nodeType === 3 && n.textContent.trim().length > 0;
+    });
+    var prevLabel = labelNode ? labelNode.textContent : '';
+    if (labelNode) labelNode.textContent = ' Готовим…';
+
+    function finish() {
+      exporting = false;
+      if (labelNode) labelNode.textContent = prevLabel;
+      syncControls();
+    }
+
+    try {
+      var pCanvas = document.createElement('canvas');
+      pCanvas.width = printW;
+      pCanvas.height = printH;
+      var g = pCanvas.getContext('2d');
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = 'high';
+      // Фон прозрачный: печатаем только сами принты
+      placed.forEach(function (item) {
+        drawItem(g, item, PX_PER_CM_PRINT, { checker: false, border: false });
+      });
+
+      pCanvas.toBlob(function (blob) {
+        try {
+          if (!blob) throw new Error('браузер не смог создать PNG');
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'gangsheet_' + SHEET_W + 'x' + totalH.toFixed(1) + 'cm_' + EXPORT_DPI + 'dpi.png';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+          if (typeof ymGoal === 'function') ymGoal('builder_export');
+        } catch (err) {
+          showError('Не удалось экспортировать лист: ' + (err && err.message ? err.message : 'ошибка'));
+        } finally {
+          finish();
+        }
+      }, 'image/png');
+    } catch (err) {
+      showError('Не удалось экспортировать лист: ' + (err && err.message ? err.message : 'ошибка'));
+      finish();
+    }
+  }
+
+  exportBtn.addEventListener('click', exportSheet);
+
+  // ── Окно заказа ──
   function openModal() {
-    const rows = packImages();
-    const totalH = getTotalHeight(rows);
-    const price = Math.ceil(totalH / 100) * CFG.pricePerMeter;
-    let totalItems = 0;
-    images.forEach(i => totalItems += i.qty);
+    var placed = packItems();
+    var totalH = totalHeight(placed);
+    var p = calcPrice(totalH);
+    var totalItems = 0;
+    items.forEach(function (i) { totalItems += i.qty; });
 
-    orderSummary.innerHTML = `
-      <div class="order-summary__row"><span>Изображений:</span><span>${totalItems}</span></div>
-      <div class="order-summary__row"><span>Размер листа:</span><span>${SHEET_W} \u00d7 ${totalH.toFixed(1)} \u0441\u043c</span></div>
-      <div class="order-summary__row"><span>Длина:</span><span>${(totalH / 100).toFixed(2)} \u043c</span></div>
-      <div class="order-summary__row order-summary__row--total"><span>Стоимость:</span><span>${price.toLocaleString('ru-RU')} \u20bd</span></div>
-    `;
-    const priceValueEl = document.getElementById('orderPriceValue');
-    if (priceValueEl) priceValueEl.textContent = price.toLocaleString('ru-RU') + ' \u20bd';
+    var minNote = totalH < CFG.minOrderCm
+      ? '<div class="order-summary__row" style="color: var(--color-error);"><span>Минимальная длина:</span><span>' + CFG.minOrderCm + ' см</span></div>'
+      : '';
 
+    orderSummary.innerHTML =
+      '<div class="order-summary__row"><span>Изображений:</span><span>' + totalItems + '</span></div>' +
+      '<div class="order-summary__row"><span>Размер листа:</span><span>' + SHEET_W + ' × ' + totalH.toFixed(1) + ' см</span></div>' +
+      '<div class="order-summary__row"><span>Длина:</span><span>' + (totalH / 100).toFixed(2) + ' м</span></div>' +
+      minNote +
+      '<div class="order-summary__row order-summary__row--total"><span>Стоимость:</span><span>' + p.price.toLocaleString('ru-RU') + ' ₽</span></div>';
+
+    var priceValueEl = document.getElementById('orderPriceValue');
+    if (priceValueEl) priceValueEl.textContent = p.price.toLocaleString('ru-RU') + ' ₽';
+
+    orderStatus.textContent = '';
     orderOverlay.classList.add('modal-overlay--open');
     orderModal.classList.add('modal--open');
     document.body.style.overflow = 'hidden';
@@ -732,8 +939,7 @@
   modalClose.addEventListener('click', closeModal);
   orderOverlay.addEventListener('click', closeModal);
 
-  // ── Order Submit (metadata only — files already uploaded) ──
-  orderForm.addEventListener('submit', async (e) => {
+  orderForm.addEventListener('submit', function (e) {
     e.preventDefault();
 
     if (!allUploaded()) {
@@ -742,88 +948,99 @@
       return;
     }
 
-    // Minimum order enforcement (inline calc)
-    const totalH = getTotalHeight(packImages());
-    const price = Math.ceil(totalH / 100) * CFG.pricePerMeter;
+    var placed = packItems();
+    var totalH = totalHeight(placed);
+    var p = calcPrice(totalH);
+
     if (totalH < CFG.minOrderCm) {
       orderStatus.style.color = 'var(--color-error)';
-      orderStatus.textContent = `Минимальная длина листа ${CFG.minOrderCm} см. Сейчас: ${totalH.toFixed(1)} см.`;
+      orderStatus.textContent = 'Минимальная длина листа ' + CFG.minOrderCm + ' см. Сейчас: ' + totalH.toFixed(1) + ' см.';
       return;
     }
-    if (price < CFG.minOrderPrice) {
+    if (p.price < CFG.minOrderPrice) {
       orderStatus.style.color = 'var(--color-error)';
-      orderStatus.textContent = `Минимальная сумма заказа ${CFG.minOrderPrice} ₽. Сейчас: ${price.toLocaleString('ru-RU')} ₽.`;
+      orderStatus.textContent = 'Минимальная сумма заказа ' + CFG.minOrderPrice + ' ₽. Сейчас: ' + p.price.toLocaleString('ru-RU') + ' ₽.';
       return;
     }
 
-    const btn = orderForm.querySelector('button[type="submit"]');
+    var btn = orderForm.querySelector('button[type="submit"]');
     btn.disabled = true;
-    btn.textContent = 'Оплата...';
+    btn.textContent = 'Сохраняем…';
     orderStatus.textContent = '';
 
-    const rows = packImages();
-    const totalPrice = Math.ceil(totalH / 100) * CFG.pricePerMeter;
-
-    // Build layout: packing result with positions for server-side assembly
-    const layout = [];
-    rows.forEach(item => {
-      layout.push({
-        fileId: item.fileId,
+    var layout = placed.map(function (item) {
+      return {
+        fileId: 'local-' + item.id,
         name: item.name,
         xCm: item.xPos,
         yCm: item.yPos,
         wCm: item.wCm,
         hCm: item.hCm,
-      });
+        rotation: item.rotation,
+        flipH: item.flipH,
+        flipV: item.flipV
+      };
     });
 
-    const payload = {
+    var payload = {
       orderDate: new Date().toISOString(),
       customer: {
         name: orderForm.querySelector('#orderName').value.trim(),
         email: orderForm.querySelector('#orderEmail').value.trim(),
         phone: orderForm.querySelector('#orderPhone').value.trim(),
-        comment: orderForm.querySelector('#orderComment').value.trim(),
+        comment: orderForm.querySelector('#orderComment').value.trim()
       },
-      images: images.map(i => ({
-        fileId: i.fileId,
-        name: i.name,
-        wCm: i.wCm,
-        hCm: i.hCm,
-        qty: i.qty,
-        rotation: i.rotation,
-        flipH: i.flipH,
-        flipV: i.flipV,
-        naturalW: i.naturalW,
-        naturalH: i.naturalH,
-        hasTransparency: i.hasTransparency,
-      })),
+      images: items.map(function (i) {
+        return {
+          fileId: 'local-' + i.id,
+          name: i.name,
+          wCm: i.wCm,
+          hCm: i.hCm,
+          qty: i.qty,
+          rotation: i.rotation,
+          flipH: i.flipH,
+          flipV: i.flipV,
+          naturalW: i.naturalW,
+          naturalH: i.naturalH,
+          hasTransparency: i.hasTransparency
+        };
+      }),
       layout: layout,
       sheetWidthCm: SHEET_W,
       sheetHeightCm: parseFloat(totalH.toFixed(1)),
       gapCm: GAP_CM,
       pricePerMeter: CFG.pricePerMeter,
-      totalPrice: Math.ceil(totalH / 100) * CFG.pricePerMeter,
+      totalPrice: p.price
     };
 
-    // Save order as JSON file
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `order_${Date.now()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'order_' + Date.now() + '.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
 
-    orderStatus.style.color = 'var(--color-accent, #2f6bff)';
-    orderStatus.textContent = 'Заказ сохранён в файл JSON. Длина листа: ' + sheetMetaEl.textContent + ', стоимость: ' + totalPriceEl.textContent + '.';
-    btn.disabled = false;
-    btn.textContent = 'Оплата';
+      orderStatus.style.color = 'var(--color-accent, #2f6bff)';
+      orderStatus.textContent = 'Демо-режим: заказ сохранён в файл JSON. Длина листа: ' + SHEET_W + ' × ' + totalH.toFixed(1) + ' см, стоимость: ' + p.price.toLocaleString('ru-RU') + ' ₽.';
+    } catch (err) {
+      orderStatus.style.color = 'var(--color-error)';
+      orderStatus.textContent = 'Не удалось сохранить заказ: ' + (err && err.message ? err.message : 'ошибка');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Оплата';
+    }
   });
 
-  // ── Init ──
+  // ── Старт ──
+  resetHistory();
   renderList();
   renderCanvas();
   updateArtboardTransform();
-  window.addEventListener('resize', () => { if (images.length) fitToView(); });
+  window.addEventListener('resize', function () {
+    if (items.length) fitToView();
+  });
 })();

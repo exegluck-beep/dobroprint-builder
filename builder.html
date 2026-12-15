@@ -75,7 +75,7 @@
 
   <!-- Styles -->
   <link rel="stylesheet" href="assets/css/style.css?v=1775647417">
-      <link rel="stylesheet" href="assets/css/builder.css?v=1775831486">
+      <link rel="stylesheet" href="assets/css/builder.css?v=20261215">
   
   <!-- Yandex.Metrika -->
   
@@ -142,15 +142,15 @@
           <span class="price-badge__meta" id="sheetMeta">&nbsp;</span>
         </div>
         <div class="builder-actions-row">
-          <button class="toolbar-btn toolbar-btn--undo" id="undoBtn" disabled aria-label="Отмена" title="Отмена">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18M12 21v-18"/></svg>
+          <button class="toolbar-btn toolbar-btn--undo" id="undoBtn" disabled aria-label="Отмена" title="Отмена (Ctrl+Z)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
           </button>
-          <button class="toolbar-btn toolbar-btn--redo" id="redoBtn" disabled aria-label="Повторить" title="Повторить">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3h-18M12 21v18"/></svg>
+          <button class="toolbar-btn toolbar-btn--redo" id="redoBtn" disabled aria-label="Повторить" title="Повторить (Ctrl+Y)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
           </button>
           <button class="toolbar-btn toolbar-btn--clear" id="clearAll" disabled>Очистить</button>
-          <button class="toolbar-btn toolbar-btn--export" id="exportBtn" disabled aria-label="Экспортировать лист (PNG)" title="Экспортировать лист (PNG)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2" ry="2"/><polyline points="16 6 12 10 8 6"/></polyline></svg>
+          <button class="toolbar-btn toolbar-btn--export" id="exportBtn" disabled aria-label="Экспортировать лист (PNG)" title="Скачать лист в PNG (300 DPI, прозрачный фон)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Экспорт
           </button>
           <button class="toolbar-btn toolbar-btn--order" id="orderBtn" disabled>
@@ -187,7 +187,7 @@
         <div class="image-list" id="imageList">
           <div class="image-list__empty">
             <p>Здесь будут загруженные принты</p>
-            <p>Загрузите PNG — они появится в списке со размерами и количеством</p>
+            <p>Загрузите PNG — файлы появятся в списке с размерами и количеством</p>
           </div>
         </div>
 
@@ -202,7 +202,8 @@
               <li>Загрузите PNG-файлы (кнопка или перетащите)</li>
               <li>Укажите размер каждого принта в сантиметрах</li>
               <li>Задайте количество копий</li>
-              <li>Система автоматически скомпонует лист</li>
+              <li>Система автоматически скомпонует лист. Принт можно перетащить мышью или задать X и Y вручную</li>
+              <li>Нажмите «Экспорт», чтобы скачать готовый лист в PNG (300 DPI)</li>
               <li>Нажмите «Оформить» и заполните контакты</li>
             </ol>
             <div class="sidebar-tip__keys">
@@ -383,6 +384,6 @@
   <script src="assets/vendor/gsap.min.js"></script>
   <script src="assets/vendor/ScrollTrigger.min.js"></script>
     <script src="assets/js/app.js?v=1775647417"></script>
-      <script src="assets/js/builder.js?v=1775831242" ></script>
+      <script src="assets/js/builder.js?v=20261215"></script>
   </body>
 </html>
