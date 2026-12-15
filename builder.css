@@ -1,4 +1,0 @@
-/* Builder CSS */
-:root { --sp-1: 0.25rem; --sp-2: 0.5rem; --sp-3: 1rem; --fs-12: 0.75rem; --fs-sm: 0.875rem; --fs-md: 1.125rem; }
---color-primary: #2563EB; --color-surface: #F3F4F6; --color-border: #E5E7EB; --color-text: #11182E; --color-text-sec: #6B7280; --color-accent: #EF4444; --color-success: #10B981; --color-cta: #F97316; --radius-md: 0.5rem; --radius-sm: 0.25rem; --radius-full: 9999px; --duration-base: 200ms; --ease-out: cubic-bezier(0.4, 0, 0.2, 1); --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
---fw-semi: 600; --fw-medium: 500; --fw-normal: 400;
